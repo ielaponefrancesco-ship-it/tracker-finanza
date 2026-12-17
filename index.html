@@ -131,44 +131,61 @@ h2{font-size:15px;margin:0 0 10px;color:var(--mut);font-weight:600}
 </main>
 
 <script>
-var KEY="tracker-movimenti-v1",CKEY="tracker-config-v1",RKEY="tracker-ricorrenti-v1";
+var KEY="tracker-movimenti-v1",CKEY="tracker-config-v1",RKEY="tracker-ricorrenti-v1",SKEY="tracker-gsheet-v1";
 var cfg={out:["Spesa","Fuori a mangiare","Trasporti","Casa","Svago","Salute","Studio","Altro"],in:["Stipendio","Regalo","Rimborso","Altro"],acc:["Contanti","Banca 1","Banca 2"]};
-var data=[],rules=[],type="out",cat="Spesa",acc="Contanti",acc2="Banca 1",off=0;
+var data=[],rules=[],gs={url:"",key:""},type="out",cat="Spesa",acc="Contanti",acc2="Banca 1",off=0;
 function ld(k,d){try{var v=JSON.parse(localStorage.getItem(k)||"null");return v||d;}catch(e){return d;}}
 data=ld(KEY,[]);rules=ld(RKEY,[]);var c0=ld(CKEY,null);if(c0&&c0.out&&c0.in&&c0.acc)cfg=c0;
-var IKEY="tracker-imported-v1",DB=null,P="",CL=null,shadow={};
+var g0=ld(SKEY,null);if(g0&&g0.url)gs=g0;
+var syncing=false;
 function st(t){var e=document.getElementById("sync");if(e)e.textContent=t;}
 function lsave(){try{localStorage.setItem(KEY,JSON.stringify(data));localStorage.setItem(CKEY,JSON.stringify(cfg));localStorage.setItem(RKEY,JSON.stringify(rules));}catch(e){}}
-function cerr(){st("Errore di sincronizzazione: riprova");}
-function save(){
-  if(!CL){if(DB){st("Sincronizzazione in corso… riprova tra un istante");}else lsave();return;}
-  var want={cfg:cfg};
-  data.forEach(function(x){want["m-"+x.id]=x;});rules.forEach(function(r){want["r-"+r.id]=r;});
-  Object.keys(want).forEach(function(k){var j=JSON.stringify(want[k]);if(shadow[k]!==j){shadow[k]=j;CL.doc(P+"/"+k).set(JSON.parse(j)).catch(cerr);}});
-  Object.keys(shadow).forEach(function(k){if(!(k in want)){delete shadow[k];CL.doc(P+"/"+k).delete().catch(cerr);}});
-}
-function imported(){try{return localStorage.getItem(IKEY)==="1";}catch(e){return true;}}
-function importLocal(){
-  var lm=ld(KEY,[]),lr=ld(RKEY,[]),lc=ld(CKEY,null),ids={};
-  data.forEach(function(x){ids[x.id]=1;});rules.forEach(function(r){ids[r.id]=1;});
-  lm.forEach(function(x){if(!ids[x.id])data.push(x);});
-  lr.forEach(function(r){if(!ids[r.id])rules.push(r);});
-  if(lc&&lc.out&&lc.in&&lc.acc)["out","in","acc"].forEach(function(g){lc[g].forEach(function(n){if(cfg[g].indexOf(n)<0)cfg[g].push(n);});});
-  try{localStorage.setItem(IKEY,"1");}catch(e){}
-  save();refresh();
-}
-function onSnap(s){
-  var d=[],r=[],c=null,sh={};
-  s.docs.forEach(function(x){
-    var v=x.data();if(!v)return;v=JSON.parse(JSON.stringify(v));sh[x.id]=JSON.stringify(v);
-    if(x.id==="cfg"){if(v.out&&v.in&&v.acc)c=v;}
-    else if(x.id.indexOf("m-")===0)d.push(v);else if(x.id.indexOf("r-")===0)r.push(v);
+function saveGsCfg(){try{localStorage.setItem(SKEY,JSON.stringify(gs));}catch(e){}}
+
+function pushSheet(){
+  if(!gs.url||!gs.key)return;
+  syncing=true;
+  st("Salvataggio su Google Sheets…");
+  fetch(gs.url,{
+    method:"POST",
+    headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify({key:gs.key,payload:{data:data,rules:rules,cfg:cfg}})
+  }).then(function(r){return r.json();}).then(function(res){
+    syncing=false;
+    if(res&&res.ok)st("☁︎ Sincronizzato su Google Sheets");
+    else st("Errore sync Google Sheets: controlla chiave segreta");
+  }).catch(function(){
+    syncing=false;
+    st("Offline o errore di rete: salvato solo in locale");
   });
-  d.sort(function(a,b){return a.id<b.id?-1:1;});
-  data=d;rules=r;if(c)cfg=c;
-  if(!s.metadata.fromCache||CL){shadow=sh;CL=DB;st("☁︎ Sincronizzato sul tuo account");}
-  chips();dayDefault();render();
-  var mg=$("mg");if(!mg.classList.contains("hide")&&!mg.contains(document.activeElement))mgr();
+}
+
+function pullSheet(silentIfEmpty){
+  if(!gs.url||!gs.key)return;
+  st("Caricamento da Google Sheets…");
+  var sep=gs.url.indexOf("?")>=0?"&":"?";
+  fetch(gs.url+sep+"key="+encodeURIComponent(gs.key))
+    .then(function(r){return r.json();})
+    .then(function(res){
+      if(res&&res.error){st("Errore sync: chiave segreta non valida");return;}
+      if(res&&res.data&&res.cfg){
+        data=res.data;rules=res.rules||[];cfg=res.cfg;
+        lsave();chips();dayDefault();render();
+        var mg=$("mg");if(!mg.classList.contains("hide")&&!mg.contains(document.activeElement))mgr();
+        st("☁︎ Sincronizzato su Google Sheets");
+      }else if(silentIfEmpty){
+        pushSheet();
+      }else{
+        st("Foglio vuoto: pronto al primo salvataggio");
+      }
+    }).catch(function(){
+      st("Impossibile raggiungere Google Sheets (uso dati locali)");
+    });
+}
+
+function save(){
+  lsave();
+  if(gs.url&&gs.key)pushSheet();
 }
 
 function p2(n){return n<10?"0"+n:""+n;}
@@ -271,8 +288,10 @@ function render(){
 var TIT={out:"Categorie uscite",in:"Categorie entrate",acc:"Conti (contanti, banche…)"};
 function mgr(){
   var h="",today=iso(new Date());
-  var loc=ld(KEY,[]).length+ld(RKEY,[]).length;
-  if(CL&&loc&&!imported())h+='<div class="r"><button class="p" id="imp" style="padding:10px;flex:1">Importa i dati di questo dispositivo ('+loc+')</button></div>';
+  h+='<h3>Sincronizzazione Google Sheets</h3>';
+  h+='<div class="r"><input id="gs-url" placeholder="URL App web (/exec)" value="'+esc(gs.url)+'"></div>';
+  h+='<div class="r"><input id="gs-key" type="password" placeholder="Chiave segreta" value="'+esc(gs.key)+'"></div>';
+  h+='<div class="r"><button class="p" id="gs-save" style="padding:8px 12px;flex:1">Salva e sincronizza</button><button class="p" id="gs-pull" style="padding:8px 12px">Aggiorna</button></div>';
   ["out","in","acc"].forEach(function(g){
     h+='<h3>'+TIT[g]+'</h3>';
     cfg[g].forEach(function(n,i){h+='<div class="r"><input value="'+esc(n)+'" data-g="'+g+'" data-i="'+i+'"><button class="x" data-g="'+g+'" data-i="'+i+'" aria-label="Rimuovi">×</button></div>';});
@@ -305,7 +324,15 @@ $("mg").addEventListener("change",function(e){
 });
 $("mg").addEventListener("click",function(e){
   var b=e.target.closest("button");if(!b)return;
-  if(b.id==="imp"){importLocal();return;}
+  if(b.id==="gs-save"){
+    gs.url=$("gs-url").value.trim();
+    gs.key=$("gs-key").value.trim();
+    saveGsCfg();
+    if(gs.url&&gs.key)pullSheet(true);
+    else st("Dati salvati localmente su questo dispositivo");
+    return;
+  }
+  if(b.id==="gs-pull"){pullSheet(false);return;}
   if(b.dataset.rule){
     var r=rules.filter(function(x){return x.id===b.dataset.rule;})[0];if(!r)return;
     var yest=new Date();yest.setDate(yest.getDate()-1);var ys=iso(yest);
@@ -375,16 +402,7 @@ $("prev").addEventListener("click",function(){go(-1);});
 $("next").addEventListener("click",function(){go(1);});
 $("day").value=iso(new Date());
 chips();dayDefault();render();
-(async function(){
-  try{
-    if(typeof claude==="undefined")return;
-    var u=await claude.use("user"),d=await claude.use("db");
-    if(!u||!d){st("Dati solo su questo dispositivo");return;}
-    var id=await u.id();if(!id)return;
-    DB=d;P="data/users/"+id;st("Sincronizzazione…");
-    DB.collection(P).onSnapshot(onSnap,function(){DB=null;CL=null;st("Dati solo su questo dispositivo");});
-  }catch(e){}
-})();
+if(gs.url&&gs.key)pullSheet(false);
 </script>
 </body>
 </html>
