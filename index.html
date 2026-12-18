@@ -62,6 +62,7 @@ h2{font-size:15px;margin:0 0 10px;color:var(--mut);font-weight:600}
 .tag{font-size:11px;border:1px solid var(--bd);border-radius:8px;padding:0 6px;margin-left:6px;color:var(--mut);white-space:nowrap}
 .it .x,.mg .x{background:none;border:0;color:var(--mut);padding:4px 8px;font-size:18px}
 .empty{color:var(--mut);font-size:14px;text-align:center;padding:8px}
+.liqt{text-align:center;margin-bottom:8px}.liqt small{display:block;color:var(--mut);font-size:12px}.liqt strong{font-size:26px}
 .mg h3{font-size:14px;margin:14px 0 6px}
 .mg h3:first-of-type{margin-top:0}
 .mg .r{display:flex;gap:6px;margin-bottom:6px;align-items:center}
@@ -96,6 +97,8 @@ h2{font-size:15px;margin:0 0 10px;color:var(--mut);font-weight:600}
 <p class="lb" id="sync" style="margin:0 0 12px">Dati salvati localmente su questo dispositivo</p>
 
 <div class="card mg hide" id="mg"></div>
+
+<div class="card"><h2>Liquidità attuale</h2><div id="liq"></div></div>
 
 <div class="card">
   <div class="nav"><button class="ib" id="prev">‹</button><b id="wk"></b><button class="ib" id="next">›</button></div>
@@ -146,6 +149,7 @@ var cfg={out:["Spesa","Fuori a mangiare","Trasporti","Casa","Svago","Salute","St
 var data=[],rules=[],gs={url:"",key:""},type="out",cat="Spesa",acc="Contanti",acc2="Banca 1",off=0;
 function ld(k,d){try{var v=JSON.parse(localStorage.getItem(k)||"null");return v||d;}catch(e){return d;}}
 data=ld(KEY,[]);rules=ld(RKEY,[]);var c0=ld(CKEY,null);if(c0&&c0.out&&c0.in&&c0.acc)cfg=c0;
+cfg.init=cfg.init||{};
 var g0=ld(SKEY,null);if(g0&&g0.url)gs=g0;
 var syncing=false;
 function st(t){var e=document.getElementById("sync");if(e)e.textContent=t;}
@@ -179,7 +183,7 @@ function pullSheet(silentIfEmpty){
     .then(function(res){
       if(res&&res.error){st("Errore sync: chiave segreta non valida");return;}
       if(res&&res.data&&res.cfg){
-        data=res.data;rules=res.rules||[];cfg=res.cfg;
+        data=res.data;rules=res.rules||[];cfg=res.cfg;cfg.init=cfg.init||{};
         lsave();chips();dayDefault();render();
         var mg=$("mg");if(!mg.classList.contains("hide")&&!mg.contains(document.activeElement))mgr();
         st("☁︎ Sincronizzato su Google Sheets");
@@ -229,6 +233,44 @@ function itemsForMonth(y,m){
   return it;
 }
 function monthItems(){var md=mdate();return itemsForMonth(md.getFullYear(),md.getMonth());}
+function allUpTo(lim){
+  var it=data.filter(function(x){return x.d<=lim;});
+  var ly=+lim.slice(0,4),lm=+lim.slice(5,7)-1;
+  rules.forEach(function(r){
+    var s0=pd(r.d),y=s0.getFullYear(),m=s0.getMonth();
+    while(y<ly||(y===ly&&m<=lm)){
+      occ(r,y,m).forEach(function(d){var k=iso(d);if(k<=lim)it.push({t:r.t,a:r.a,k:r.k,k2:r.k2,d:k});});
+      m++;if(m>11){m=0;y++;}
+    }
+  });
+  return it;
+}
+function balances(){
+  var it=allUpTo(iso(new Date())),b={},ini=cfg.init||{},oth=0,hasO=false;
+  cfg.acc.forEach(function(n){b[n]=ini[n]&&typeof ini[n].v==="number"?ini[n].v:0;});
+  function leg(n,v,d){
+    var a=ini[n];if(a&&a.d&&d<a.d)return;
+    if(Object.prototype.hasOwnProperty.call(b,n))b[n]+=v;else{oth+=v;hasO=true;}
+  }
+  it.forEach(function(x){
+    if(x.t==="in")leg(x.k,x.a,x.d);
+    else if(x.t==="out")leg(x.k,-x.a,x.d);
+    else if(x.t==="tr"){leg(x.k,-x.a,x.d);leg(x.k2,x.a,x.d);}
+  });
+  return {b:b,oth:oth,hasO:hasO};
+}
+function renderLiq(){
+  var r=balances(),tot=0,h="",any=false;
+  cfg.acc.forEach(function(n){
+    var v=Math.round(r.b[n]*100)/100;tot+=v;if(cfg.init&&cfg.init[n])any=true;
+    h+='<div class="ac"><div>'+esc(n)+'</div><b class="'+(v>=0?"in":"out")+'">'+eur(v)+'</b></div>';
+  });
+  if(r.hasO){var o=Math.round(r.oth*100)/100;tot+=o;h+='<div class="ac"><div>Senza conto</div><b class="'+(o>=0?"in":"out")+'">'+eur(o)+'</b></div>';}
+  tot=Math.round(tot*100)/100;
+  h='<div class="liqt"><small>Totale di tutti i conti</small><strong class="'+(tot>=0?"in":"out")+'">'+eur(tot)+'</strong></div>'+h;
+  h+='<p class="lb" style="margin:8px 0 0">'+(any?'Aggiornata a oggi: i movimenti programmati non sono inclusi.':'Imposta il saldo iniziale di ogni conto in Gestisci per avere la liquidità reale.')+'</p>';
+  $("liq").innerHTML=h;
+}
 function chips(){
   if(type!=="tr"&&cfg[type].indexOf(cat)<0)cat=cfg[type][0];
   if(cfg.acc.indexOf(acc)<0)acc=cfg.acc[0];
@@ -277,7 +319,7 @@ function render(){
   $("sin").textContent=eur(ti);$("sout").textContent=eur(to);
   var s=ti-to;$("ssal").textContent=eur(s);$("ssal").className=s>=0?"in":"out";
   $("prog").textContent=(pi||po)?"Di cui programmato: +"+eur(pi)+" · −"+eur(po)+" · saldo finora "+eur((ti-pi)-(to-po)):"";
-  renderChart();
+  renderChart();renderLiq();
   var names=Object.keys(by).sort(function(a,b){return by[b]-by[a];});
   $("cats").innerHTML=names.length?names.map(function(n){var p=Math.round(by[n]/to*100);return '<div class="bar"><div class="t"><span>'+esc(n)+' · '+p+'%</span><span>'+eur(by[n])+'</span></div><div class="b"><i style="width:'+p+'%"></i></div></div>';}).join(""):'<div class="empty">Nessuna uscita in questo mese</div>';
   var an=Object.keys(ba);
@@ -307,6 +349,11 @@ function mgr(){
     cfg[g].forEach(function(n,i){h+='<div class="r"><input value="'+esc(n)+'" data-g="'+g+'" data-i="'+i+'"><button class="x" data-g="'+g+'" data-i="'+i+'" aria-label="Rimuovi">×</button></div>';});
     h+='<div class="r"><input placeholder="Aggiungi nuovo…" id="new-'+g+'"><button class="p" data-add="'+g+'">+</button></div>';
   });
+  h+='<h3>Saldo iniziale dei conti</h3><p class="lb" style="margin:0 0 6px">Quanto c\'era su ogni conto prima dei movimenti del giorno indicato.</p>';
+  cfg.acc.forEach(function(n,i){
+    var a=(cfg.init||{})[n]||{};
+    h+='<div class="r"><span class="rl" style="flex:1.2">'+esc(n)+'</span><input type="text" inputmode="decimal" data-bal="'+i+'" value="'+(a.v===undefined?"":a.v)+'" placeholder="0,00" style="flex:1"><input type="date" data-bald="'+i+'" value="'+(a.d||iso(new Date()))+'" style="flex:1.2"></div>';
+  });
   h+='<h3>Ricorrenze attive</h3>';
   var act=rules.filter(function(r){return !r.e||r.e>=today;});
   h+=act.length?act.map(function(r){
@@ -319,10 +366,20 @@ function mgr(){
 function refresh(){save();chips();mgr();render();}
 $("gest").addEventListener("click",function(){var m=$("mg");m.classList.toggle("hide");$("gest").textContent=m.classList.contains("hide")?"Gestisci":"Chiudi";if(!m.classList.contains("hide"))mgr();});
 $("mg").addEventListener("change",function(e){
+  var t0=e.target,bi=t0.dataset.bal!==undefined?t0.dataset.bal:t0.dataset.bald;
+  if(bi!==undefined){
+    var bn=cfg.acc[+bi];if(!bn)return;
+    cfg.init=cfg.init||{};
+    var vi=document.querySelector('[data-bal="'+bi+'"]'),di=document.querySelector('[data-bald="'+bi+'"]');
+    var bv=parseFloat(String(vi.value).replace(",","."));
+    if(isNaN(bv))delete cfg.init[bn];else cfg.init[bn]={v:Math.round(bv*100)/100,d:di.value||iso(new Date())};
+    save();render();return;
+  }
   var t=e.target,g=t.dataset.g;if(!g||t.dataset.i===undefined)return;
   var i=+t.dataset.i,old=cfg[g][i],nv=t.value.trim();
   if(!nv||nv===old||cfg[g].indexOf(nv)>=0){t.value=old;return;}
   cfg[g][i]=nv;
+  if(g==="acc"&&cfg.init&&cfg.init[old]){cfg.init[nv]=cfg.init[old];delete cfg.init[old];}
   data.concat(rules).forEach(function(x){
     if(g==="acc"){if(x.k===old)x.k=nv;if(x.k2===old)x.k2=nv;}
     else if(x.t===g&&x.c===old)x.c=nv;
@@ -355,6 +412,7 @@ $("mg").addEventListener("click",function(e){
     return;
   }
   var g2=b.dataset.g;if(!g2||cfg[g2].length<2)return;
+  if(g2==="acc"&&cfg.init)delete cfg.init[cfg.acc[+b.dataset.i]];
   cfg[g2].splice(+b.dataset.i,1);refresh();
 });
 $("mg").addEventListener("keydown",function(e){
